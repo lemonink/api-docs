@@ -9,6 +9,10 @@ Below, you'll find the documentation of LemonInk's public ebook watermarking API
 5. [Watermarking files (advanced)](#5-watermarking-files-advanced)
 6. [Delivering watermarked files](#6-delivering-watermarked-files)
 
+## Changes
+
+- **2026-11-30 (breaking):** `DELETE /v1/master_files/:id` now returns `409 Conflict` once the file's master has any transactions. Before, it returned `204 No Content`. If your integration deletes a format and uploads it again to update the file, it will now stop at the `DELETE` for every title that has sold. Use [`PUT /v1/master_files/:id`](#replacing-a-files-content) to replace the file instead. See [Removing files and masters](#removing-files-and-masters) for the full list of responses.
+
 ## 1. Prerequisites
 
 To be able to perform actions described in the next sections you need to have an active account at [lemonink.co](https://lemonink.co).
@@ -99,9 +103,84 @@ wich will return a response like this (still in `json` format):
 
 ### Last but not least: updating masters and files
 
-To modify those records, issue `PUT` requests to a resource specific URLs like `https://api.lemonink.co/v1/masters/ae929117-4059-4b0f-a14e-f2703ab9dfda`. Contents of the requests should be the same as when creating those resource but you can omit the attributes that you're not changing at the moment.
+To modify those records, issue `PUT` requests to a resource specific URLs like `https://api.lemonink.co/v1/masters/ae929117-4059-4b0f-a14e-f2703ab9dfda`. Contents of the requests should be the same as when creating those resource but you can omit the attributes that you're not changing at the moment. The one exception is `master_file[name]`, which every `PUT` to a master file must include.
 
-To remove masters or files issue `DELETE` requests to resource specific URLs (like above).
+#### Replacing a file's content
+
+To upload a new version of a file (say, a corrected EPUB), send the new file in a `PUT` request to the existing master file. Don't delete the old file first: once a master has been sold, its files can't be deleted (see [below](#removing-files-and-masters)). Like the upload, this request is sent as `multipart/form-data`, not JSON:
+
+````
+curl -X PUT https://api.lemonink.co/v1/master_files/id-of-the-master-file \
+  -H "Authorization: Token token=change-to-your-api-key" \
+  -F "master_file[file]=@My_Beautiful_Book.epub" \
+  -F "master_file[name]=My_Beautiful_Book.epub"
+````
+
+`master_file[name]` is required. The file's format is taken from the extension of that name, so keep the extension of the format you're replacing (`.epub` for an EPUB). The name is changed straight away. If you send only `master_file[name]` without a file, the file is only renamed.
+
+The response (`200 OK`) is the same master file, with the same ID:
+
+````
+{
+  "master_file": {
+    "id": "id-of-the-master-file",
+    "name": "My_Beautiful_Book.epub",
+    "format": "epub",
+    "placeholder_watermarking_enabled": false,
+    "master_id": "id-of-your-master",
+    "ready": true
+  }
+}
+````
+
+What happens next:
+
+- The file is replaced in place. Its ID doesn't change, and the master doesn't lose the format at any point, so you can keep selling it while the new file is processed.
+- Processing is asynchronous. We check the new file in the background, and only once it passes validation does it take the place of the previous one. If it fails validation, the previous file stays in use. You can see the error on the master's page in the LemonInk webapp.
+- A transaction or order created before processing finishes may be watermarked from the previous file.
+- `ready` in the response stays `true` during the whole replacement. It only tells you that the master file exists, and the API doesn't currently tell you when a replacement has finished. If it matters that new sales get the new file, wait a moment after the `PUT` before creating transactions for this master.
+
+Sending a `POST` to `/v1/master_files` with a format the master already has works the same way: it replaces that format's file in place. The response is `201 Created` with the ID of the existing master file, not a new one.
+
+`PUT` returns `404 Not Found` for an unknown master file ID, for a file of an archived master, and for an ID from a `POST` that's still being processed. Files of externally provided masters (for example, ones synchronized from Elibri) can't be changed through the API, and the request returns `422 Unprocessable Content`.
+
+#### Removing files and masters
+
+To remove one format from a master, issue a `DELETE` request to the master file's URL:
+
+````
+DELETE https://api.lemonink.co/v1/master_files/id-of-the-master-file
+Authorization: Token token=change-to-your-api-key
+````
+
+You can only do this while the master has no transactions. Once the master has any transaction at all, whatever its status or mode (test transactions count too), its formats can't be removed. You can still add formats and [replace files](#replacing-a-files-content). We keep a master's files so that every past buyer's copy can always be generated again. The request then returns `409 Conflict`:
+
+````
+{
+  "errors": [
+    {
+      "status": "409",
+      "title": "Conflict",
+      "detail": "This master has been delivered to customers, so its formats cannot be removed. Upload a replacement file to update a format."
+    }
+  ]
+}
+````
+
+Other responses:
+
+- `204 No Content` with an empty body: the file was removed. The master's other formats aren't affected.
+- `400 Bad Request`: the master is externally provided (for example, synchronized from Elibri).
+- `404 Not Found`: the ID is unknown, belongs to a file of an archived master, or comes from a `POST` whose file is still being processed.
+
+To remove a whole master, issue a `DELETE` request to the master's URL:
+
+````
+DELETE https://api.lemonink.co/v1/masters/id-of-your-master
+Authorization: Token token=change-to-your-api-key
+````
+
+This archives the master and doesn't delete it. It works whether or not the master has transactions, and returns `204 No Content`. The master keeps its files, for the same reason as above, but it and its files no longer appear in the API: they're left out of the lists, and requests for them return `404 Not Found`. You can no longer create transactions for an archived master or upload files to it. You can restore an archived master in the LemonInk webapp.
 
 ## 4. Watermarking orders (recommended)
 
