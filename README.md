@@ -103,7 +103,7 @@ wich will return a response like this (still in `json` format):
 
 ### Last but not least: updating masters and files
 
-To modify those records, issue `PUT` requests to a resource specific URLs like `https://api.lemonink.co/v1/masters/ae929117-4059-4b0f-a14e-f2703ab9dfda`. Contents of the requests should be the same as when creating those resource but you can omit the attributes that you're not changing at the moment. The one exception is `master_file[name]`, which every `PUT` to a master file must include.
+To modify those records, issue `PUT` requests to a resource specific URLs like `https://api.lemonink.co/v1/masters/ae929117-4059-4b0f-a14e-f2703ab9dfda`. Contents of the requests should be the same as when creating those resource but you can omit the attributes that you're not changing at the moment.
 
 #### Replacing a file's content
 
