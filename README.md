@@ -6,7 +6,9 @@ Below, you'll find the documentation of LemonInk's public ebook watermarking API
 2. [Authentication & Headers](#2-authentication--headers)
 3. [Uploading files](#3-uploading-files)
 4. [Watermarking orders (recommended)](#4-watermarking-orders-recommended)
+   - [Protecting orders with Readium LCP DRM](#protecting-orders-with-readium-lcp-drm)
 5. [Watermarking files (advanced)](#5-watermarking-files-advanced)
+   - [Protecting files with Readium LCP DRM](#protecting-files-with-readium-lcp-drm)
 6. [Delivering watermarked files](#6-delivering-watermarked-files)
 
 ## Changes
@@ -354,6 +356,8 @@ By default every book in an order is watermarked. If [Readium LCP](https://lemon
 
 If the [Watermarking orders](#4-watermarking-orders-recommended) flow doesn't fit your case — for example, when prefer to link files to products on your end — you can use the lower-level Transactions API directly.
 
+Transactions are watermarked unless you ask for something else. To protect a file with Readium LCP DRM instead, see [Protecting files with Readium LCP DRM](#protecting-files-with-readium-lcp-drm).
+
 To watermark a file, send a POST request to the `/transactions` endpoint, providing details in a JSON body. For example:
 
 ````
@@ -405,7 +409,13 @@ Look into your watermarking configuration for the list of the params you'll need
 
 ### Protecting files with Readium LCP DRM
 
-If Readium LCP is enabled for your account, a transaction can protect a file with LCP DRM instead of a watermark. Set `protection_method` to `lcp` and, optionally, pass `lcp_params`:
+A transaction can protect a file with [Readium LCP](https://lemonink.co/blog/2026-08-31-drm-it-is-readium-lcp-support-is-now-live-in-lemonink) DRM instead of a watermark.
+
+> **LCP is in beta and is enabled per account.** To use it, ask us at [hello@lemonink.co](mailto:hello@lemonink.co) to enable it for your account.
+
+#### Requesting an LCP transaction
+
+Use the same `POST /v1/transactions` endpoint. Set `protection_method` to `lcp` and, optionally, pass `lcp_params`:
 
 ````
 POST https://api.lemonink.co/v1/transactions
@@ -424,14 +434,59 @@ Content-Type: application/json
 }
 ````
 
-- `protection_method` is either `watermark` or `lcp`. When you leave it out, the transaction uses the protection method configured in the webapp.
-- `lcp_params.customer_ref` is optional. It's an identifier of your choice for the buyer. All LCP transactions with the same `customer_ref` share one passphrase, so a customer can open every book they bought with it. Without it, each transaction gets its own passphrase.
-- `lcp_params.license_ends_at` is optional. It's an ISO 8601 date and time when the license expires. When omitted, the master's availability period applies, if one is set. Otherwise the license never expires.
+- `protection_method` is either `watermark` or `lcp`. **Send it on every LCP request.** When you leave it out, the transaction uses the protection method configured in the webapp, which for most accounts is `watermark`.
+- `lcp_params.customer_ref` is optional. It's an identifier of your choice for the buyer, for example your customer ID. All LCP transactions with the same `customer_ref` share one passphrase, so a customer can open every book they bought from you with it. Without it, each transaction gets its own passphrase.
+- `lcp_params.license_ends_at` is optional. It's an ISO 8601 date and time when the license expires. When you omit it, the availability period configured in the webapp applies, counted from the moment of the sale. If no availability period is set, the license never expires.
 - `watermark_value` and `watermark_params` aren't required for LCP transactions.
 
-LCP can only protect EPUB and PDF files. If the master has any other format (for example MOBI or an MP3 audiobook), the request is rejected with `422 Unprocessable Content` and an error with the code `validation_lcp_formats_not_supported`. This also happens when LCP comes from your webapp settings and not from the request.
+#### The response
 
-The response of an LCP transaction lists its formats as `lcpl` (an LCP-protected EPUB) and `lcpdf` (an LCP-protected PDF). The customer downloads an LCP license file and needs the passphrase to open it in an LCP-compatible reading app. The passphrase is shown on the transaction's download page, available in the response's `download_url` field.
+An LCP transaction's response has the same shape as a watermarked one. No additional call is needed:
+
+````
+{
+  "transaction": {
+    "id": "id-of-the-new-transaction",
+    "created_at": "2026-12-14T10:15:00.000Z",
+    "watermark_value": null,
+    "watermark_params": null,
+    "status": "confirmed",
+    "expires_at": "2027-12-31T23:59:59.000Z",
+    "token": "a-token-unique-for-this-transaction",
+    "mode": "production",
+    "formats": ["lcpl", "lcpdf"],
+    "master_name": "Name of your master file",
+    "download_url": "https://dl.lemonink.co/transactions/a-token-unique-for-this-transaction/id-of-the-new-transaction",
+    "downloads_limit": null,
+    "download_count": 0,
+    "master_id": "id-of-your-master-file",
+    "user_id": "your-account-id"
+  }
+}
+````
+
+- `formats` tells you the transaction is LCP-protected. `lcpl` is an LCP-protected EPUB and `lcpdf` is an LCP-protected PDF; you get one entry for each format of the master. A watermarked transaction lists `epub`, `pdf` or `mobi` here instead. The response has no `protection_method` field, so check `formats`.
+- `expires_at` is when the license ends: `license_ends_at`, or the availability period. It's `null` for a license that never expires.
+- **The passphrase isn't in the response.** LemonInk generates it, and your customer sees it on the page at `download_url`. You can't set your own passphrase yet.
+
+#### What your customer gets
+
+Send your customer to `download_url`, the same as for a watermarked transaction (see [Delivering watermarked files](#from-the-transactions-flow)). That page:
+
+1. downloads an LCP license file (`.lcpl`, a small file, not the book itself). To pick the format, add it to the URL as described in [Delivering watermarked files](#from-the-transactions-flow), and
+2. shows the passphrase, with a list of LCP-compatible reading apps.
+
+The customer opens the `.lcpl` file in an LCP-compatible reading app (for example Thorium Reader) and enters the passphrase. The app then downloads the encrypted book.
+
+#### Testing LCP
+
+> **Test API keys never produce LCP licenses.** A transaction created with a test key is free and goes straight to `ready`, but its download serves our demo file, not a license for your book. The response still lists `lcpl` / `lcpdf` in `formats`, so a test key does show whether your request asks for LCP correctly.
+
+To test LCP end to end (license, passphrase, opening the book in a reading app), create one transaction with a **production** API key. It costs 1 credit, like any production transaction.
+
+#### File format requirement
+
+LCP can only protect EPUB and PDF files. If the master has any other format (for example MOBI or an MP3 audiobook), the request is rejected with `422 Unprocessable Content` and an error with the code `validation_lcp_formats_not_supported`. This also happens when LCP comes from your webapp settings and not from the request. Nothing is charged for a rejected request.
 
 ## 6. Delivering watermarked files
 
